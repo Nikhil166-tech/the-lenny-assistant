@@ -58,7 +58,14 @@ export function useChatStream() {
         });
 
         if (!response.ok || !response.body) {
-          throw new Error(`Chat API error: ${response.statusText}`);
+          throw new Error(`Chat API error: ${response.status} ${response.statusText}`.trim());
+        }
+
+        const contentType = response.headers.get('content-type') || '';
+        if (contentType && !contentType.includes('text/event-stream')) {
+          throw new Error(
+            `Unexpected response type "${contentType}" from ${API_BASE}/chat. Check VITE_API_URL configuration.`
+          );
         }
 
         const reader = response.body.getReader();
@@ -67,67 +74,94 @@ export function useChatStream() {
         let assistantContent = '';
         let sources: CitationSource[] = [];
 
+        const processEvents = (events: string[]) => {
+          for (const line of events) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+
+            for (const subLine of trimmed.split('\n')) {
+              const s = subLine.trim();
+              if (!s.startsWith('data:')) continue;
+
+              const payloadStr = s.slice(5).trim();
+              if (!payloadStr || payloadStr === '[DONE]') continue;
+
+              try {
+                const event = JSON.parse(payloadStr);
+
+                if (event.type === 'status') {
+                  setCurrentStatus(event.content);
+                } else if (event.type === 'sources') {
+                  sources = event.sources;
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.id === assistantMsgId ? { ...msg, sources } : msg
+                    )
+                  );
+                } else if (event.type === 'token') {
+                  assistantContent += event.content;
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.id === assistantMsgId
+                        ? { ...msg, content: assistantContent }
+                        : msg
+                    )
+                  );
+                } else if (event.type === 'artifact') {
+                  if (onArtifactGenerated) {
+                    onArtifactGenerated(event.artifact);
+                  }
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.id === assistantMsgId
+                        ? { ...msg, artifact: event.artifact }
+                        : msg
+                    )
+                  );
+                } else if (event.type === 'error') {
+                  assistantContent += `\n\n⚠️ Error: ${event.message}`;
+                  setMessages((prev) =>
+                    prev.map((msg) =>
+                      msg.id === assistantMsgId
+                        ? { ...msg, content: assistantContent }
+                        : msg
+                    )
+                  );
+                }
+              } catch (err) {
+                console.error('Failed parsing SSE payload', err);
+              }
+            }
+          }
+        };
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
 
-          buffer += decoder.decode(value, { stream: true });
+          buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
           const lines = buffer.split('\n\n');
           buffer = lines.pop() || '';
+          processEvents(lines);
+        }
 
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
+        const trailing = (buffer + decoder.decode()).replace(/\r\n/g, '\n').trim();
+        if (trailing) {
+          processEvents(trailing.split('\n\n'));
+        }
 
-            const payloadStr = trimmed.slice(5).trim();
-            if (payloadStr === '[DONE]') continue;
-
-            try {
-              const event = JSON.parse(payloadStr);
-
-              if (event.type === 'status') {
-                setCurrentStatus(event.content);
-              } else if (event.type === 'sources') {
-                sources = event.sources;
-                setMessages((prev) =>
-                  prev.map((msg) =>
-                    msg.id === assistantMsgId ? { ...msg, sources } : msg
-                  )
-                );
-              } else if (event.type === 'token') {
-                assistantContent += event.content;
-                setMessages((prev) =>
-                  prev.map((msg) =>
-                    msg.id === assistantMsgId
-                      ? { ...msg, content: assistantContent }
-                      : msg
-                  )
-                );
-              } else if (event.type === 'artifact') {
-                if (onArtifactGenerated) {
-                  onArtifactGenerated(event.artifact);
-                }
-                setMessages((prev) =>
-                  prev.map((msg) =>
-                    msg.id === assistantMsgId
-                      ? { ...msg, artifact: event.artifact }
-                      : msg
-                  )
-                );
-              } else if (event.type === 'error') {
-                assistantContent += `\n\n⚠️ Error: ${event.message}`;
-                setMessages((prev) =>
-                  prev.map((msg) =>
-                    msg.id === assistantMsgId
-                      ? { ...msg, content: assistantContent }
-                      : msg
-                  )
-                );
-              }
-            } catch (err) {
-              console.error('Failed parsing SSE payload', err);
-            }
-          }
+        if (!assistantContent.trim()) {
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantMsgId
+                ? {
+                    ...msg,
+                    content:
+                      '⚠️ No response was received from the chat stream. Please verify the backend logs and API configuration.',
+                  }
+                : msg
+            )
+          );
         }
       } catch (err: any) {
         console.error('Streaming error', err);

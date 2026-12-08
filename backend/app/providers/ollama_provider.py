@@ -80,7 +80,7 @@ class OllamaProvider(BaseLLMProvider):
                             except Exception:
                                 continue
 
-        except (httpx.ConnectError, httpx.TimeoutException) as conn_err:
+        except httpx.HTTPError as conn_err:
             logger.warning(f"Ollama connection issue: {conn_err}")
             notice = (
                 f"> ⚠️ **Local Ollama Notice:** Cannot reach Ollama at `{self.base_url}`.\n"

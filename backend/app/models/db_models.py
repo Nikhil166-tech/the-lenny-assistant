@@ -9,7 +9,7 @@ def generate_uuid() -> str:
     return str(uuid.uuid4())
 
 def utc_now():
-    return datetime.now(timezone.utc)
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 class ChatSession(Base):
     __tablename__ = "chat_sessions"

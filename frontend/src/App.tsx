@@ -32,6 +32,10 @@ export function App() {
         setHealth(h);
         if (h.ollama_status === 'online') {
           setProvider('ollama');
+        } else if (h.cloud_provider?.toLowerCase().includes('openai')) {
+          setProvider('openai');
+        } else if (h.cloud_provider?.toLowerCase().includes('anthropic')) {
+          setProvider('claude');
         }
       })
       .catch((err) => console.error('Health probe error', err));

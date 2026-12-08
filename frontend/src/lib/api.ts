@@ -1,10 +1,12 @@
-import { HealthStatus, Session, Message } from './types';
+import { HealthStatus, Session, Message } from '../types';
 
 function normalizeApiBase(rawValue: string | undefined): string {
-  const raw = (rawValue || '').trim().replace(/\/$/, '');
+  const raw = (rawValue || '').trim().replace(/\/+$/, '');
   if (!raw) return '';
 
-  const withProtocol = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  const withProtocol = /^https?:\/\//i.test(raw)
+    ? raw
+    : `${/^localhost(:|$)|^127\.0\.0\.1(:|$)/i.test(raw) ? 'http' : 'https'}://${raw}`;
   return withProtocol.replace(/\/api\/?$/, '');
 }
 
